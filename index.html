@@ -1,81 +1,717 @@
-const FOREGROUND_COOLDOWN_MS = 4000;
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>LoopStream PWA</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icon.png" type="image/png" />
+  <link rel="apple-touch-icon" href="icon.png" />
 
-// Thêm vào `el`
-el.stLastKvSync = document.getElementById("stLastKvSync");
-el.stKvCooldown = document.getElementById("stKvCooldown");
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --danger: #dc2626;
+      --warn: #d97706;
+      --ok: #16a34a;
+      --log-bg: #0f172a;
+      --log-text: #e2e8f0;
+      --radius: 14px;
+    }
 
-// Thêm vào `state`
-state.lastKvSyncAt = 0;
-state.lastKvSyncSource = "";
-state.lastKvSyncOk = null;
-state.cooldownTimer = null;
-
-function formatClockTime(ts) {
-  if (!ts) return "—";
-  return new Date(ts).toLocaleTimeString("vi-VN", { hour12: false });
-}
-
-function getForegroundCooldownRemainingMs(now = Date.now()) {
-  if (!state.lastForegroundSyncAt) return 0;
-  return Math.max(0, FOREGROUND_COOLDOWN_MS - (now - state.lastForegroundSyncAt));
-}
-
-function markKvSyncResult(source, ok, ts = Date.now()) {
-  state.lastKvSyncAt = ts;
-  state.lastKvSyncSource = source;
-  state.lastKvSyncOk = ok;
-  renderStatusTable();
-}
-
-function syncCooldownTicker() {
-  const remMs = getForegroundCooldownRemainingMs();
-  if (remMs > 0 && !state.cooldownTimer) {
-    state.cooldownTimer = setInterval(() => {
-      renderStatusTable();
-      if (getForegroundCooldownRemainingMs() <= 0) {
-        clearInterval(state.cooldownTimer);
-        state.cooldownTimer = null;
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b1120;
+        --card: #111827;
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --border: #1e293b;
+        --primary: #3b82f6;
+        --primary-hover: #2563eb;
+        --log-bg: #030712;
+        --log-text: #cbd5e1;
       }
-    }, 200);
-  } else if (remMs <= 0 && state.cooldownTimer) {
-    clearInterval(state.cooldownTimer);
-    state.cooldownTimer = null;
-  }
-}
+    }
 
-// Trong renderStatusTable(), cập nhật 2 ô mới:
-if (!state.lastKvSyncAt) {
-  el.stLastKvSync.textContent = "—";
-} else {
-  const tag = state.lastKvSyncOk === false ? "Lỗi" : "OK";
-  el.stLastKvSync.textContent = `${formatClockTime(state.lastKvSyncAt)} (${state.lastKvSyncSource || "kv"} • ${tag})`;
-}
+    * { box-sizing: border-box; margin: 0; padding: 0; }
 
-const remCooldownMs = getForegroundCooldownRemainingMs();
-if (state.kvSyncing) {
-  el.stKvCooldown.textContent = "Đang đồng bộ...";
-} else if (remCooldownMs > 0) {
-  el.stKvCooldown.textContent = `Đang chờ ${(remCooldownMs / 1000).toFixed(1)}s`;
-} else {
-  el.stKvCooldown.textContent = "Sẵn sàng";
-}
-syncCooldownTicker();
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100dvh;
+      padding:
+        max(12px, env(safe-area-inset-top))
+        max(12px, env(safe-area-inset-right))
+        max(18px, env(safe-area-inset-bottom))
+        max(12px, env(safe-area-inset-left));
+      line-height: 1.45;
+    }
 
-// Trong syncStatusOnOpen(manual = false), gọi markKvSyncResult:
-// - Khi thành công: markKvSyncResult(manual ? "thủ công" : "foreground/mở app", true);
-// - Khi lỗi: markKvSyncResult(manual ? "thủ công" : "foreground/mở app", false);
+    .app {
+      max-width: 960px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
 
-// Trong handleForegroundResume(source = "visibilitychange"):
-async function handleForegroundResume(source = "visibilitychange") {
-  if (document.visibilityState !== "visible") return;
-  const remMs = getForegroundCooldownRemainingMs();
-  if (remMs > 0) {
-    renderStatusTable();
-    log(`Bỏ qua đồng bộ ${source}: còn cooldown ${(remMs / 1000).toFixed(1)}s.`, "info");
-    return;
-  }
-  state.lastForegroundSyncAt = Date.now();
-  renderStatusTable();
-  log(`Quay lại foreground (${source}) → tự đồng bộ KV.`, "info");
-  await syncStatusOnOpen(false);
-}
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand img { width: 34px; height: 34px; border-radius: 9px; object-fit: cover; background: var(--border); }
+    .brand h1 { font-size: 1.15rem; font-weight: 700; }
+    .brand p { font-size: 0.78rem; color: var(--muted); }
+
+    .badge {
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .badge.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
+    .badge.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+    .badge.err { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .notice {
+      font-size: 0.8rem;
+      color: var(--warn);
+      background: color-mix(in srgb, var(--warn) 12%, transparent);
+      border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+      border-radius: 10px;
+      padding: 9px 12px;
+    }
+
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+    input[type="url"], input[type="number"], select, textarea {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 0.92rem;
+      outline: none;
+    }
+    input:focus, select:focus, textarea:focus { border-color: var(--primary); }
+    textarea { min-height: 70px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82rem; }
+
+    .url-bar { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+    @media (max-width: 520px) { .url-bar { grid-template-columns: 1fr; } }
+
+    button {
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: var(--primary-hover); }
+    button.secondary { background: var(--bg); color: var(--text); border: 1px solid var(--border); }
+    button.danger {
+      background: color-mix(in srgb, var(--danger) 14%, transparent);
+      color: var(--danger);
+      border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+    }
+
+    .player-wrap {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #000;
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .player-wrap video, .player-wrap iframe { width: 100%; height: 100%; border: 0; display: block; background: #000; }
+    .hidden { display: none !important; }
+
+    .status-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
+    table.status-table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    table.status-table th, table.status-table td {
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: top;
+    }
+    table.status-table th { width: 34%; color: var(--muted); font-weight: 600; background: var(--bg); }
+    table.status-table tr:last-child th, table.status-table tr:last-child td { border-bottom: 0; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+
+    .controls-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    @media (max-width: 600px) { .controls-grid { grid-template-columns: 1fr; } }
+
+    .field { display: flex; flex-direction: column; gap: 4px; font-size: 0.8rem; color: var(--muted); }
+    label.toggle { display: inline-flex; align-items: center; gap: 7px; font-size: 0.84rem; color: var(--text); cursor: pointer; }
+
+    .log-box {
+      background: var(--log-bg);
+      color: var(--log-text);
+      border-radius: 10px;
+      padding: 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.76rem;
+      max-height: 250px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .log-line { word-break: break-word; }
+    .log-line.info { color: #93c5fd; }
+    .log-line.ok { color: #86efac; }
+    .log-line.warn { color: #fcd34d; }
+    .log-line.err { color: #fca5a5; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="brand">
+        <img src="icon.png" alt="LoopStream" onerror="this.style.display='none'" />
+        <div>
+          <h1>LoopStream PWA</h1>
+          <p>Relay Worker • Auto-Fallback • Status &amp; Log chi tiết</p>
+        </div>
+      </div>
+      <span id="statusBadge" class="badge">Chưa phát</span>
+    </header>
+
+    <div class="notice">
+      <strong>Lưu ý nền tảng:</strong> Trình duyệt di động sẽ tạm dừng/giải phóng video khi bạn <em>đóng hẳn app</em>. Nút <strong>Phát &amp; Lặp</strong> giữ vòng lặp khi khóa màn hình/chuyển tab (nhờ Media Session); để đếm/chạy khi đã tắt app hoàn toàn, cần kết nối endpoint nền phía Worker/KV.
+    </div>
+
+    <section class="card">
+      <div class="url-bar">
+        <input id="videoUrl" type="url" placeholder="Dán link .mp4, .webm hoặc YouTube..." autocomplete="off" />
+        <button id="playBtn">Phát &amp; Lặp</button>
+      </div>
+      <div class="row">
+        <label class="toggle"><input id="useWorker" type="checkbox" checked /> Ưu tiên Worker Relay</label>
+        <label class="toggle"><input id="autoFallback" type="checkbox" checked /> Tự động Fallback</label>
+        <label class="toggle"><input id="autoLoop" type="checkbox" checked /> Tự lặp khi kết thúc</label>
+        <label class="toggle"><input id="verboseLog" type="checkbox" /> Log chi tiết (mỗi 15s)</label>
+      </div>
+    </section>
+
+    <section class="card">
+      <div id="playerWrap" class="player-wrap">
+        <video id="videoEl" controls playsinline webkit-playsinline preload="metadata"></video>
+        <iframe id="ytFrame" class="hidden" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen></iframe>
+      </div>
+      <div class="row">
+        <button id="fullscreenBtn" class="secondary">Toàn màn hình</button>
+        <button id="retryRelayBtn" class="secondary">Thử lại bằng Relay</button>
+        <button id="forceDirectBtn" class="secondary">Phát trực tiếp</button>
+        <button id="exportLogBtn" class="secondary">Xuất Log .txt</button>
+        <button id="resetCountBtn" class="danger">Reset đếm 24h</button>
+      </div>
+    </section>
+
+    <!-- Bảng Status chi tiết -->
+    <section class="card">
+      <strong style="font-size: 0.92rem;">Bảng Status chi tiết</strong>
+      <div class="status-table-wrap">
+        <table class="status-table">
+          <tbody>
+            <tr><th>Trạng thái vòng lặp</th><td id="stLoopState">Chờ bắt đầu</td></tr>
+            <tr><th>Số lượt loop (Phiên / 24h)</th><td id="stCounts">0 / 0</td></tr>
+            <tr><th>Lần Fallback / Tổng kết nối thử</th><td id="stConnStats">0 / 0</td></tr>
+            <tr><th>Route &amp; Proxy đang dùng</th><td id="stRoute" class="mono">—</td></tr>
+            <tr><th>Endpoint / URL đang tải</th><td id="stEndpoint" class="mono">—</td></tr>
+            <tr><th>Tiến độ vòng hiện tại</th><td id="stProgress" class="mono">00:00 / 00:00 (0%)</td></tr>
+            <tr><th>Trạng thái hiển thị / Nền</th><td id="stVisibility">foreground</td></tr>
+            <tr><th>Lý do lỗi / Fallback gần nhất</th><td id="stLastError">Không có</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Cấu hình Worker & Proxy -->
+    <section class="card">
+      <div class="controls-grid">
+        <div class="field">
+          <span>Chế độ xoay vòng Proxy</span>
+          <select id="proxyMode">
+            <option value="sequential">Tuần tự (Sequential)</option>
+            <option value="random">Ngẫu nhiên (Random)</option>
+          </select>
+        </div>
+        <div class="field">
+          <span>Timeout mỗi nguồn (giây)</span>
+          <input id="timeoutSec" type="number" min="4" max="30" value="10" />
+        </div>
+      </div>
+      <div class="field">
+        <span>Danh sách Rotating Proxy (mỗi dòng 1 proxy)</span>
+        <textarea id="proxyList" placeholder="http://user:pass@host:port"></textarea>
+      </div>
+      <div class="field">
+        <span>URL Cloudflare Worker Relay</span>
+        <input id="workerBase" type="url" value="https://loopstream.nguyen-hercules0.workers.dev/" />
+      </div>
+    </section>
+
+    <!-- Bảng Log chi tiết -->
+    <section class="card">
+      <div class="row" style="justify-content: space-between;">
+        <strong style="font-size: 0.92rem;">Bảng Log chi tiết</strong>
+        <button id="clearLogBtn" class="secondary" style="padding: 6px 10px; font-size: 0.78rem;">Xoá Log</button>
+      </div>
+      <div id="logBox" class="log-box" aria-live="polite"></div>
+    </section>
+  </div>
+
+  <script>
+    const DEFAULT_WORKER = "https://loopstream.nguyen-hercules0.workers.dev/";
+    const STORAGE_KEY = "loopstream_state_v3";
+    const DAY_MS = 24 * 60 * 60 * 1000;
+
+    const el = {
+      videoUrl: document.getElementById("videoUrl"),
+      playBtn: document.getElementById("playBtn"),
+      useWorker: document.getElementById("useWorker"),
+      autoFallback: document.getElementById("autoFallback"),
+      autoLoop: document.getElementById("autoLoop"),
+      verboseLog: document.getElementById("verboseLog"),
+      video: document.getElementById("videoEl"),
+      ytFrame: document.getElementById("ytFrame"),
+      fullscreenBtn: document.getElementById("fullscreenBtn"),
+      retryRelayBtn: document.getElementById("retryRelayBtn"),
+      forceDirectBtn: document.getElementById("forceDirectBtn"),
+      exportLogBtn: document.getElementById("exportLogBtn"),
+      resetCountBtn: document.getElementById("resetCountBtn"),
+      clearLogBtn: document.getElementById("clearLogBtn"),
+      proxyMode: document.getElementById("proxyMode"),
+      timeoutSec: document.getElementById("timeoutSec"),
+      proxyList: document.getElementById("proxyList"),
+      workerBase: document.getElementById("workerBase"),
+      statusBadge: document.getElementById("statusBadge"),
+      logBox: document.getElementById("logBox"),
+      stLoopState: document.getElementById("stLoopState"),
+      stCounts: document.getElementById("stCounts"),
+      stConnStats: document.getElementById("stConnStats"),
+      stRoute: document.getElementById("stRoute"),
+      stEndpoint: document.getElementById("stEndpoint"),
+      stProgress: document.getElementById("stProgress"),
+      stVisibility: document.getElementById("stVisibility"),
+      stLastError: document.getElementById("stLastError"),
+    };
+
+    const state = {
+      currentSource: "",
+      isYouTube: false,
+      sessionLoops: 0,
+      loopTimestamps: [],
+      proxyCursor: 0,
+      fallbackQueue: [],
+      queueIndex: -1,
+      fallbackAttempts: 0,
+      connAttempts: 0,
+      loadTimer: null,
+      activeCandidate: null,
+      switching: false,
+      lastError: "Không có",
+      lastProgressLogBucket: -1,
+      logEntries: [],
+    };
+
+    function fmtTime(sec) {
+      if (!Number.isFinite(sec) || sec < 0) return "00:00";
+      const s = Math.floor(sec);
+      const m = Math.floor(s / 60);
+      return `${String(m).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+    }
+
+    function log(msg, level = "info") {
+      const iso = new Date().toLocaleTimeString("vi-VN", { hour12: false });
+      const lineText = `[${iso}] [${level.toUpperCase()}] ${msg}`;
+      state.logEntries.unshift(lineText);
+      if (state.logEntries.length > 300) state.logEntries.pop();
+
+      const div = document.createElement("div");
+      div.className = `log-line ${level}`;
+      div.textContent = lineText;
+      el.logBox.prepend(div);
+      while (el.logBox.children.length > 200) el.logBox.removeChild(el.logBox.lastChild);
+    }
+
+    function setBadge(text, type = "") {
+      el.statusBadge.textContent = text;
+      el.statusBadge.className = `badge ${type}`.trim();
+    }
+
+    function prune24h(list) {
+      const cutoff = Date.now() - DAY_MS;
+      return list.filter((ts) => typeof ts === "number" && ts >= cutoff);
+    }
+
+    function renderStatusTable() {
+      state.loopTimestamps = prune24h(state.loopTimestamps);
+      el.stCounts.textContent = `${state.sessionLoops} / ${state.loopTimestamps.length}`;
+      el.stConnStats.textContent = `${state.fallbackAttempts} / ${state.connAttempts}`;
+      el.stRoute.textContent = state.activeCandidate ? state.activeCandidate.label : (state.isYouTube ? "YouTube Embed" : "—");
+      el.stEndpoint.textContent = state.isYouTube ? el.ytFrame.src || "—" : (state.activeCandidate?.url || "—");
+      el.stVisibility.textContent = `${document.visibilityState} | online=${navigator.onLine}`;
+      el.stLastError.textContent = state.lastError;
+
+      if (state.isYouTube) {
+        el.stProgress.textContent = "Iframe YouTube";
+      } else {
+        const cur = el.video.currentTime || 0;
+        const dur = el.video.duration || 0;
+        const pct = dur > 0 ? Math.min(100, Math.round((cur / dur) * 100)) : 0;
+        el.stProgress.textContent = `${fmtTime(cur)} / ${fmtTime(dur)} (${pct}%)`;
+      }
+    }
+
+    function saveSettings() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        lastUrl: el.videoUrl.value.trim(),
+        useWorker: el.useWorker.checked,
+        autoFallback: el.autoFallback.checked,
+        autoLoop: el.autoLoop.checked,
+        verboseLog: el.verboseLog.checked,
+        proxyMode: el.proxyMode.value,
+        timeoutSec: Number(el.timeoutSec.value) || 10,
+        proxyList: el.proxyList.value,
+        workerBase: el.workerBase.value.trim() || DEFAULT_WORKER,
+        loopTimestamps: prune24h(state.loopTimestamps),
+      }));
+    }
+
+    function loadSettings() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+        if (raw.lastUrl) el.videoUrl.value = raw.lastUrl;
+        if (typeof raw.useWorker === "boolean") el.useWorker.checked = raw.useWorker;
+        if (typeof raw.autoFallback === "boolean") el.autoFallback.checked = raw.autoFallback;
+        if (typeof raw.autoLoop === "boolean") el.autoLoop.checked = raw.autoLoop;
+        if (typeof raw.verboseLog === "boolean") el.verboseLog.checked = raw.verboseLog;
+        if (raw.proxyMode) el.proxyMode.value = raw.proxyMode;
+        if (raw.timeoutSec) el.timeoutSec.value = raw.timeoutSec;
+        if (typeof raw.proxyList === "string") el.proxyList.value = raw.proxyList;
+        if (raw.workerBase) el.workerBase.value = raw.workerBase;
+        if (Array.isArray(raw.loopTimestamps)) state.loopTimestamps = prune24h(raw.loopTimestamps);
+      } catch (e) {
+        log("Lỗi đọc cấu hình lưu trữ: " + e.message, "warn");
+      }
+      renderStatusTable();
+    }
+
+    function extractYouTubeId(url) {
+      try {
+        const u = new URL(url);
+        if (u.hostname.includes("youtu.be")) return u.pathname.slice(1);
+        if (u.hostname.includes("youtube.com")) {
+          if (u.searchParams.get("v")) return u.searchParams.get("v");
+          const parts = u.pathname.split("/").filter(Boolean);
+          const idx = parts.findIndex((p) => p === "embed" || p === "shorts");
+          if (idx !== -1 && parts[idx + 1]) return parts[idx + 1];
+        }
+      } catch (_) {}
+      return null;
+    }
+
+    function getProxyList() {
+      return el.proxyList.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    }
+
+    function orderProxies(list) {
+      if (list.length <= 1) return [...list];
+      if (el.proxyMode.value === "random") {
+        const arr = [...list];
+        for (let i = arr.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [arr[i], arr[j]] = [arr[j], arr[i]];
+        }
+        return arr;
+      }
+      const start = state.proxyCursor % list.length;
+      state.proxyCursor = (start + 1) % list.length;
+      return [...list.slice(start), ...list.slice(0, start)];
+    }
+
+    function buildRelayUrl(targetUrl, proxy = "") {
+      const base = (el.workerBase.value.trim() || DEFAULT_WORKER).replace(/\/+$/, "") + "/";
+      const params = new URLSearchParams({ url: targetUrl });
+      if (proxy) params.set("proxy", proxy);
+      return `${base}?${params.toString()}`;
+    }
+
+    function buildFallbackQueue(rawUrl, forceDirect = false) {
+      if (forceDirect) return [{ type: "direct", label: "Trực tiếp", url: rawUrl, proxy: "" }];
+      const q = [];
+      if (el.useWorker.checked) {
+        for (const p of orderProxies(getProxyList())) {
+          q.push({ type: "worker-proxy", label: `Worker + Proxy (${p})`, url: buildRelayUrl(rawUrl, p), proxy: p });
+        }
+        q.push({ type: "worker", label: "Worker Relay (không Proxy)", url: buildRelayUrl(rawUrl), proxy: "" });
+      }
+      q.push({ type: "direct", label: "Phát trực tiếp", url: rawUrl, proxy: "" });
+      return q;
+    }
+
+    function clearLoadTimer() {
+      if (state.loadTimer) { clearTimeout(state.loadTimer); state.loadTimer = null; }
+    }
+
+    function describeMediaError(err) {
+      if (!err) return "Lỗi phát không xác định";
+      const map = {
+        1: "MEDIA_ERR_ABORTED",
+        2: "MEDIA_ERR_NETWORK (lỗi mạng/CORS/Worker)",
+        3: "MEDIA_ERR_DECODE (lỗi giải mã)",
+        4: "MEDIA_ERR_SRC_NOT_SUPPORTED (HTTP 4xx/5xx hoặc định dạng)",
+      };
+      return map[err.code] || err.message || `Code ${err.code}`;
+    }
+
+    function setupMediaSession(titleText) {
+      if (!("mediaSession" in navigator)) return;
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: titleText,
+          artist: "LoopStream PWA",
+          artwork: [{ src: "icon.png", sizes: "512x512", type: "image/png" }],
+        });
+        navigator.mediaSession.setActionHandler("play", () => el.video.play().catch(() => {}));
+        navigator.mediaSession.setActionHandler("pause", () => el.video.pause());
+      } catch (_) {}
+    }
+
+    function tryNextCandidate(reason) {
+      clearLoadTimer();
+      state.lastError = reason;
+      const prev = state.activeCandidate;
+
+      if (!el.autoFallback.checked) {
+        el.stLoopState.textContent = "Lỗi (Auto-Fallback tắt)";
+        setBadge("Lỗi phát", "err");
+        log(`Dừng tại [${prev?.label || "?"}]: ${reason}`, "err");
+        renderStatusTable();
+        return;
+      }
+
+      if (state.queueIndex + 1 >= state.fallbackQueue.length) {
+        el.stLoopState.textContent = "Hết chuỗi Fallback — thất bại";
+        setBadge("Tất cả nguồn lỗi", "err");
+        log(`Hết nguồn fallback. Lỗi cuối: ${reason}`, "err");
+        renderStatusTable();
+        return;
+      }
+
+      state.fallbackAttempts += 1;
+      const nextIdx = state.queueIndex + 1;
+      const next = state.fallbackQueue[nextIdx];
+      log(`Fallback #${state.fallbackAttempts}: [${prev?.label || "?"}] lỗi (${reason}) -> [${next.label}]`, "warn");
+      loadCandidateAt(nextIdx);
+    }
+
+    function loadCandidateAt(index) {
+      clearLoadTimer();
+      state.queueIndex = index;
+      state.connAttempts += 1;
+      state.lastProgressLogBucket = -1;
+      const candidate = state.fallbackQueue[index];
+      state.activeCandidate = candidate;
+      state.switching = true;
+
+      el.stLoopState.textContent = `Đang kết nối (${candidate.type})`;
+      setBadge(`Đang thử: ${candidate.type}`, "warn");
+      log(`Kết nối #${state.connAttempts}: ${candidate.label}`, "info");
+      renderStatusTable();
+
+      const timeoutMs = Math.max(4, Math.min(30, Number(el.timeoutSec.value) || 10)) * 1000;
+      state.loadTimer = setTimeout(() => {
+        if (state.switching) tryNextCandidate(`Timeout ${timeoutMs / 1000}s`);
+      }, timeoutMs);
+
+      el.video.src = candidate.url;
+      el.video.load();
+      el.video.play().catch((err) => {
+        if (err?.name === "NotAllowedError") {
+          log("Trình duyệt chặn autoplay — bấm Play trên trình phát.", "warn");
+        }
+      });
+    }
+
+    function startPlayback(forceDirect = false) {
+      const rawUrl = el.videoUrl.value.trim();
+      if (!rawUrl) return log("Vui lòng dán link video.", "warn");
+
+      if (rawUrl !== state.currentSource) {
+        state.currentSource = rawUrl;
+        state.sessionLoops = 0;
+        state.loopTimestamps = [];
+        log("Link mới -> reset bộ đếm phiên & 24h về 0.", "info");
+      }
+
+      state.fallbackAttempts = 0;
+      state.connAttempts = 0;
+      state.lastError = "Không có";
+      saveSettings();
+
+      const ytId = extractYouTubeId(rawUrl);
+      if (ytId) {
+        clearLoadTimer();
+        state.isYouTube = true;
+        state.activeCandidate = null;
+        el.video.pause();
+        el.video.classList.add("hidden");
+        el.ytFrame.classList.remove("hidden");
+        const loopParam = el.autoLoop.checked ? `&loop=1&playlist=${encodeURIComponent(ytId)}` : "";
+        el.ytFrame.src = `https://www.youtube.com/embed/${encodeURIComponent(ytId)}?autoplay=1&playsinline=1&rel=0${loopParam}`;
+        el.stLoopState.textContent = "Đang phát YouTube Embed";
+        setBadge("YouTube", "ok");
+        log(`Phát YouTube ID: ${ytId}`, "ok");
+        renderStatusTable();
+        return;
+      }
+
+      state.isYouTube = false;
+      el.ytFrame.src = "";
+      el.ytFrame.classList.add("hidden");
+      el.video.classList.remove("hidden");
+      state.fallbackQueue = buildFallbackQueue(rawUrl, forceDirect);
+      log(`Chuỗi nguồn: ${state.fallbackQueue.map((c) => c.label).join(" -> ")}`, "info");
+      setupMediaSession(rawUrl.split("/").pop() || "LoopStream Video");
+      loadCandidateAt(0);
+    }
+
+    el.video.addEventListener("loadstart", () => {
+      log(`loadstart -> ${state.activeCandidate?.url || ""}`, "info");
+      renderStatusTable();
+    });
+
+    el.video.addEventListener("canplay", () => {
+      if (state.switching) {
+        state.switching = false;
+        clearLoadTimer();
+        el.stLoopState.textContent = "Sẵn sàng / Đang lặp";
+        setBadge(state.activeCandidate?.type === "direct" ? "Trực tiếp" : "Relay OK", "ok");
+        log(`Kết nối thành công: ${state.activeCandidate?.label}`, "ok");
+        renderStatusTable();
+      }
+    });
+
+    el.video.addEventListener("playing", () => {
+      el.stLoopState.textContent = "Đang phát (Loop active)";
+      renderStatusTable();
+    });
+
+    el.video.addEventListener("timeupdate", () => {
+      if (el.verboseLog.checked) {
+        const bucket = Math.floor((el.video.currentTime || 0) / 15);
+        if (bucket > 0 && bucket !== state.lastProgressLogBucket) {
+          state.lastProgressLogBucket = bucket;
+          log(`Tiến độ ${fmtTime(el.video.currentTime)} / ${fmtTime(el.video.duration)} qua [${state.activeCandidate?.label}]`, "info");
+        }
+      }
+      renderStatusTable();
+    });
+
+    el.video.addEventListener("error", () => {
+      if (state.isYouTube || !state.currentSource) return;
+      tryNextCandidate(describeMediaError(el.video.error));
+    });
+
+    el.video.addEventListener("ended", () => {
+      state.sessionLoops += 1;
+      state.loopTimestamps.push(Date.now());
+      saveSettings();
+      renderStatusTable();
+      log(`Hoàn tất vòng #${state.sessionLoops} (24h: ${state.loopTimestamps.length})`, "ok");
+
+      if (el.autoLoop.checked) {
+        state.lastProgressLogBucket = -1;
+        el.video.currentTime = 0;
+        el.video.play().catch((err) => log("Lỗi tự phát vòng mới: " + err.message, "warn"));
+      } else {
+        el.stLoopState.textContent = "Đã kết thúc (Auto-Loop tắt)";
+      }
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      renderStatusTable();
+      log(`Chuyển trạng thái hiển thị: ${document.visibilityState}`, "info");
+    });
+
+    el.playBtn.addEventListener("click", () => startPlayback(false));
+    el.retryRelayBtn.addEventListener("click", () => startPlayback(false));
+    el.forceDirectBtn.addEventListener("click", () => startPlayback(true));
+
+    el.resetCountBtn.addEventListener("click", () => {
+      state.sessionLoops = 0;
+      state.loopTimestamps = [];
+      saveSettings();
+      renderStatusTable();
+      log("Đã reset bộ đếm phiên & 24h.", "info");
+    });
+
+    el.clearLogBtn.addEventListener("click", () => {
+      state.logEntries = [];
+      el.logBox.innerHTML = "";
+    });
+
+    el.exportLogBtn.addEventListener("click", () => {
+      const blob = new Blob([state.logEntries.slice().reverse().join("\n")], { type: "text/plain;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `loopstream-log-${Date.now()}.txt`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    });
+
+    el.fullscreenBtn.addEventListener("click", () => {
+      const target = state.isYouTube ? el.ytFrame : el.video;
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      else if (target.requestFullscreen) target.requestFullscreen().catch(() => {});
+      else if (target.webkitEnterFullscreen) target.webkitEnterFullscreen();
+    });
+
+    [el.useWorker, el.autoFallback, el.autoLoop, el.verboseLog, el.proxyMode, el.timeoutSec, el.proxyList, el.workerBase]
+      .forEach((n) => n.addEventListener("change", saveSettings));
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    }
+
+    loadSettings();
+    log("Khởi động LoopStream PWA với Bảng Status & Log chi tiết.", "ok");
+  </script>
+</body>
+</html>
